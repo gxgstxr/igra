@@ -192,6 +192,13 @@ input,textarea{background:#F3F5F1}
 .prize .pv{font-size:19px;font-weight:800;margin-top:6px}
 #ook{margin-top:18px;width:100%;border:none;border-radius:16px;padding:16px;background:#fff;color:#0F3B2C;font-size:16px;font-weight:800;cursor:pointer;opacity:0;animation:lvfu .5s 2.6s forwards}
 .lvs{margin-top:10px;font-size:12px;color:#ffffff66;opacity:0;animation:lvfu .5s 2.7s forwards}
+
+#tstar{flex:none;border:none;background:#fff;color:#9B7420;border-radius:99px;padding:7px 13px;font-size:16px;font-weight:800;cursor:pointer}
+#tstar.on{background:#0F3B2C;color:#F3D27A}
+.tw.sub{margin-left:26px;border-radius:16px}
+.tw.sub::before{background:#C9D3CC}
+.stp{border:none;background:#EAF3EE;color:#185C44;border-radius:99px;padding:4px 10px;font-size:12px;font-weight:700;margin-top:7px;cursor:pointer;font-family:inherit}
+.dtl>div{min-width:0}.dtl input{min-width:0;width:100%;box-sizing:border-box}
 </style>
 </head>
 <body>
@@ -277,7 +284,7 @@ input,textarea{background:#F3F5F1}
     </div>
   </div>
 
-  <div class="seg" id="tf" style="margin-bottom:6px"><button class="on">Все</button><button>Сегодня</button><button>Неделя</button><button>Без даты</button></div>
+  <div style="display:flex;gap:6px;align-items:center;margin-bottom:6px"><button id="tstar" aria-label="Избранное">☆</button><div class="seg" id="tf" style="flex:1;min-width:0;margin:0"><button class="on">Все</button><button>Сегодня</button><button>Неделя</button><button>Без даты</button></div></div>
   <div class="seg" id="flt" style="margin-bottom:8px"><button class="on">Все</button><button>Бизнес</button><button>Свобода</button></div>
   <div class="g" id="list"><div class="r"><div class="sk" style="width:70%"></div></div><div class="r"><div class="sk" style="width:55%"></div></div></div>
 
@@ -326,7 +333,7 @@ let API_URL = '', K = '';
   const m = u.match(/^(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)\?k=(\w+)$/);
   if (m) { API_URL = m[1]; K = m[2]; }
 })();
-let S = null, open = 0, m1 = 0, m2 = 0, filt = 'Все', openId = null, busy = {}, delAsk = null, disputeOpen = null, whoOpen = null, dateOpen = null, editOpen = null, tfilt = 'Все';
+let S = null, open = 0, m1 = 0, m2 = 0, filt = 'Все', openId = null, busy = {}, delAsk = null, disputeOpen = null, whoOpen = null, dateOpen = null, editOpen = null, tfilt = 'Все', starOn = false, expanded = {}, stepOpen = null;
 const $ = id => document.getElementById(id);
 const f = n => Math.round(n).toLocaleString('ru-RU');
 const mln = n => (n / 1e6).toFixed(2).replace('.', ',') + ' млн';
@@ -427,12 +434,22 @@ function dLabel(t) {
   const late = !t.pending && !t.locked && (t.date < today() || (t.date === today() && t.dtype === 'Встреча' && t.time < pad(new Date().getHours()) + ':' + pad(new Date().getMinutes())));
   return late ? '<span style="color:#FF3B30">' + txt + ' · просрочено</span>' : (t.date === today() ? '<span style="color:#FF9500">' + txt + '</span>' : txt);
 }
-function tVisible(t) {
+function dateMatch(t) {
   const td = today();
-  if (tfilt === 'Сегодня') return !!t.date && t.date <= td;
-  if (tfilt === 'Неделя') return !!t.date && t.date <= plusDays(td, 6);
+  if (tfilt === 'Сегодня') return t.date === td;
+  if (tfilt === 'Неделя') return !!t.date && t.date >= td && t.date <= plusDays(td, 6);
   if (tfilt === 'Без даты') return !t.date;
   return true;
+}
+// ★ выключена — обычный фильтр; ★ + «Все» — только избранные; ★ + другой фильтр — избранные и подходящие по дате
+function tVisible(t) {
+  if (!starOn) return dateMatch(t);
+  return tfilt === 'Все' ? !!t.star : (!!t.star || dateMatch(t));
+}
+function ask(msg, cb) {
+  const W = window.Telegram && window.Telegram.WebApp;
+  if (W && W.showConfirm && W.initData) W.showConfirm(msg, ok => { if (ok) cb(); });
+  else if (confirm(msg)) cb();
 }
 function dateEditor(t) {
   const box = document.createElement('div');
@@ -463,19 +480,28 @@ function byOrder(a, b) {
   return (a.time || '99:99') < (b.time || '99:99') ? -1 : 1;
 }
 
+let detShown = null;
 function list() {
   const L = $('list'); L.innerHTML = '';
-  const V = S.tasks.filter(t => (filt === 'Все' || t.goal === filt) && tVisible(t))
-    .sort(byOrder);
-  V.forEach(t => {
-    const w = document.createElement('div'); w.className = 'tw' + (t.legend ? ' legw' : ''); w.style.setProperty('--c', t.legend ? '#D4A646' : t.goal === 'Бизнес' ? '#1F8A63' : '#6C5CE7');
+  const vis = t => (filt === 'Все' || t.goal === filt) && tVisible(t);
+  const ids = {}; S.tasks.forEach(t => ids[t.id] = 1);
+  const kids = {}; S.tasks.forEach(t => { if (t.parent && ids[t.parent]) (kids[t.parent] = kids[t.parent] || []).push(t); });
+  const noFilter = tfilt === 'Все' && !starOn, V = [];
+  S.tasks.filter(t => !(t.parent && ids[t.parent])).sort(byOrder).forEach(t => {
+    const ks = (kids[t.id] || []).slice().sort(byOrder), kv = ks.filter(vis);
+    if (!vis(t) && !kv.length) return;
+    V.push({ t: t, sub: false });
+    (expanded[t.id] ? ks : (noFilter ? [] : kv)).forEach(k => V.push({ t: k, sub: true }));
+  });
+  V.forEach(({ t, sub }) => {
+    const w = document.createElement('div'); w.className = 'tw' + (t.legend ? ' legw' : ''); w.style.setProperty('--c', t.legend ? '#D4A646' : t.goal === 'Бизнес' ? '#1F8A63' : '#6C5CE7'); if (sub) w.classList.add('sub');
     const r = document.createElement('div'); r.className = 'r' + (t.legend ? ' leg' : ''); r.style.cursor = 'pointer';
     if (t.locked || t.pending) r.style.opacity = .55;
     const b = document.createElement('button'); b.className = 'ck' + (t.pending ? ' on' : '') + (t.locked && !t.pending ? ' lock' : '');
     b.innerHTML = t.pending ? '✓' : (t.locked ? '' : '');
-    b.onclick = e => { e.stopPropagation(); if (!t.locked && !t.pending && !busy[t.id] && String(t.id).indexOf('tmp') !== 0) done(t, b, r); };
+    b.onclick = e => { e.stopPropagation(); if (!t.locked && !t.pending && !busy[t.id] && String(t.id).indexOf('tmp') !== 0) { const op = S.tasks.filter(x => x.parent === t.id && !x.pending && !x.locked).length; if (op) ask('Невыполненные шаги (' + op + ') будут сняты вместе с задачей. Закрыть задачу?', () => done(t, b, r)); else done(t, b, r); } };
     const s = document.createElement('div'); s.style.cssText = 'flex:1;min-width:0';
-    const n = document.createElement('div'); n.textContent = (t.legend ? '👑 ' : '') + t.name; if (t.legend) n.style.fontWeight = '600'; s.append(n);
+    const n = document.createElement('div'); n.textContent = (t.star ? '★ ' : '') + (t.legend ? '👑 ' : '') + t.name; if (t.legend) n.style.fontWeight = '600'; s.append(n);
     const m = [];
     if (t.date) m.push(dLabel(t));
     m.push((t.goal === 'Бизнес' ? '🏢 ' : '⚖️ ') + t.goal);
@@ -485,6 +511,7 @@ function list() {
     if (t.locked && !t.pending) m.push('вернётся ' + t.back);
     if (t.pending) m.push('выполнено, ждёт оценки');
     const md = document.createElement('div'); md.className = 'mt'; md.innerHTML = m.map(x => '<span class="mc' + (/просрочено/.test(x) ? ' late' : /FF9500/.test(x) ? ' today' : '') + '">' + x.replace(/<span style="color:#[0-9A-F]+">|<\/span>/g, '') + '</span>').join(''); s.append(md);
+    if (!t.parent && (t.stepsTotal || expanded[t.id])) { const sb = document.createElement('button'); sb.className = 'stp'; sb.textContent = '🪜 ' + (t.stepsDone || 0) + ' / ' + (t.stepsTotal || 0) + ' шагов ' + (expanded[t.id] ? '▴' : '▾'); sb.onclick = e => { e.stopPropagation(); expanded[t.id] = !expanded[t.id]; list(); }; s.append(sb); }
     const p = document.createElement('span'); p.className = 'pill';
     if (busy[t.id] === 'eval' || (!t.xp && !t.pending)) { p.style.cssText = 'background:#F2F2F7;color:#6E6E73'; p.innerHTML = '<span class="spin">◌</span> ' + (t.legendAsk ? 'проверка ⭐' : 'оценка'); }
     else if (!t.xp) { p.style.cssText = 'background:#F2F2F7;color:#6E6E73'; p.textContent = 'на оценке'; }
@@ -505,6 +532,8 @@ function list() {
       act.innerHTML = '<div style="font-weight:600;margin-bottom:6px">Почему оценка несправедлива?</div><textarea id="ta" rows="3" placeholder="Конкретная причина: что делает задачу сложнее или важнее"></textarea><div id="tae" style="font-size:13px;color:#FF3B30;margin-top:4px;display:none">Напиши причину</div><div class="cap" style="margin:6px 0 10px">Оспорить можно один раз. Оценка может только вырасти или остаться.</div><div style="display:flex;gap:8px"><button class="btn" id="dcn" style="background:#E9E9EE;color:#000;font-size:15px">Отмена</button><button class="btn" id="dsd" style="background:#0F3B2C;color:#fff;font-size:15px">Отправить</button></div>';
     } else if (editOpen === t.id) {
       act.innerHTML = '<div style="font-weight:600;margin-bottom:6px">Изменить задачу</div><textarea id="en" rows="2"></textarea><textarea id="ed" rows="3" style="margin-top:8px;font-size:15px" placeholder="Подробнее (видит арбитр)"></textarea><div class="cap" style="margin:6px 0 10px">После правки арбитр оценит задачу заново.</div><div style="display:flex;gap:8px"><button class="btn" id="ecn" style="background:#E9E9EE;color:#000;font-size:15px">Отмена</button><button class="btn" id="esv" style="background:#0F3B2C;color:#fff;font-size:15px">Сохранить</button></div>';
+    } else if (stepOpen === t.id) {
+      act.innerHTML = '<div style="font-weight:600;margin-bottom:6px">Новый шаг</div><textarea id="sn" rows="2" placeholder="Что нужно сделать"></textarea><div class="dtl" style="margin-top:8px"><div><label>Дата</label><input type="date" id="sd"></div><div><label>Время</label><input type="time" id="stt"></div></div><div class="cap" style="margin:6px 0 10px">Шаг оценит арбитр отдельно — без верхнего предела. Главная задача переоценится за результат сверх шагов.</div><div style="display:flex;gap:8px"><button class="btn" id="scn" style="background:#E9E9EE;color:#000;font-size:15px">Отмена</button><button class="btn" id="ssv" style="background:#0F3B2C;color:#fff;font-size:15px">Добавить шаг</button></div>';
     } else if (dateOpen === t.id) {
       act.append(dateEditor(t));
     } else if (whoOpen === t.id) {
@@ -533,17 +562,43 @@ function list() {
       if (!t.pending) bar.append(btn('📅 ' + (t.date ? 'Дата' : 'Добавить дату'), '#1C1C1E', () => { dateOpen = t.id; list(); }));
       if (!t.pending) bar.append(btn('👤 ' + (t.who === 'Я' ? 'Делегировать' : 'Исполнитель'), '#1C1C1E', () => { whoOpen = t.id; list(); }));
       if (t.who !== 'Я') bar.append(btn('📤 Переслать: ' + t.who, '#1C1C1E', () => share(t)));
+      if (!t.parent && !t.rep && !t.pending) bar.append(btn('🪜 ＋ Шаг', '#1C1C1E', () => { stepOpen = t.id; list(); }));
+      bar.append(btn(t.star ? '★ Убрать из избранного' : '☆ В избранное', '#9B7420', () => { t.star = !t.star; list(); call('apiStar', [t.id, t.star], res => { S = res.state; render(); }); }));
       bar.append(btn(delAsk === t.id ? 'Точно удалить?' : '🗑 Удалить', '#FF3B30', () => {
         if (delAsk !== t.id) { delAsk = t.id; list(); return; }
-        delAsk = null; openId = null; S.tasks = S.tasks.filter(x => x.id !== t.id); list();
+        delAsk = null; openId = null; S.tasks = S.tasks.filter(x => x.id !== t.id && x.parent !== t.id); list();
         call('apiDelete', [t.id], res => { S = res.state; render(); toast('Задача удалена', '🗑'); });
       }));
       act.append(bar);
     }
     inner.append(act); det.append(inner);
-    r.onclick = () => { if (String(t.id).indexOf('tmp') === 0) { toast('Задача ещё сохраняется — пару секунд', '⏳'); return; } openId = openId === t.id ? null : t.id; delAsk = null; disputeOpen = null; whoOpen = null; dateOpen = null; editOpen = null; list(); };
+    r.onclick = () => { if (String(t.id).indexOf('tmp') === 0) { toast('Задача ещё сохраняется — пару секунд', '⏳'); return; } openId = openId === t.id ? null : t.id; delAsk = null; disputeOpen = null; whoOpen = null; dateOpen = null; editOpen = null; stepOpen = null; list(); };
     w.append(r, det); L.append(w);
-    if (openId === t.id) requestAnimationFrame(() => det.style.maxHeight = '320px');
+    if (openId === t.id) {
+      if (detShown === t.id) det.style.maxHeight = 'none';          // уже открыта — без анимации и без ограничения высоты
+      else requestAnimationFrame(() => { det.style.maxHeight = det.scrollHeight + 'px';
+        setTimeout(() => { if (openId === t.id) det.style.maxHeight = 'none'; }, 320); });
+      if (dateOpen === t.id || editOpen === t.id || disputeOpen === t.id || whoOpen === t.id || delAsk === t.id || stepOpen === t.id)
+        setTimeout(() => { const bt = det.querySelector('.btn:last-of-type') || det; bt.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); }, 350);
+    }
+    if (stepOpen === t.id) {
+      ['sn', 'sd', 'stt'].forEach(i => $(i).onclick = e => e.stopPropagation());
+      $('scn').onclick = e => { e.stopPropagation(); stepOpen = null; list(); };
+      $('ssv').onclick = e => { e.stopPropagation();
+        const nm = $('sn').value.trim(), ad = $('sd').value, at = $('stt').value;
+        if (!nm) { $('sn').focus(); return; }
+        if (at && !ad) { toast('Для времени выбери ещё и дату', '⚠️'); return; }
+        const wt = !ad ? 'Без даты' : at ? 'Встреча' : 'К сроку';
+        const o = { name: nm, parent: t.id, who: 'Я', goal: t.goal, dtype: wt, date: ad, time: wt === 'Встреча' ? at : '' };
+        const tmp = 'tmp' + Date.now(), oldXp = t.xp;
+        S.tasks.push({ id: tmp, name: nm, who: 'Я', goal: t.goal, rep: '', dtype: wt, date: o.date, time: o.time, parent: t.id, xp: 0, s: 0, i: 0, why: '' });
+        t.stepsTotal = (t.stepsTotal || 0) + 1; busy[tmp] = 'eval';
+        if (!t.disputed && !t.legend) { busy[t.id] = 'eval'; t.xp = 0; }
+        stepOpen = null; expanded[t.id] = true; list();
+        call('apiAdd', [o], res => { delete busy[tmp]; delete busy[t.id]; S = res.state; render(); toast(res.msg || 'Шаг добавлен', '🪜'); },
+          () => { delete busy[tmp]; delete busy[t.id]; t.xp = oldXp; t.stepsTotal--; S.tasks = S.tasks.filter(x => x.id !== tmp); });
+      };
+    }
     if (editOpen === t.id) {
       $('en').value = t.name; $('ed').value = t.details || '';
       ['en', 'ed'].forEach(i => $(i).onclick = e => e.stopPropagation());
@@ -568,6 +623,7 @@ function list() {
     }
   });
   if (!V.length) L.innerHTML = '<div class="r" style="justify-content:center;color:#6E6E73">Задач нет — добавь первую</div>';
+  detShown = openId;
 }
 function btn(txt, col, fn) { const b = document.createElement('button'); b.className = 'lnk'; b.style.color = col; b.textContent = txt; b.onclick = e => { e.stopPropagation(); fn(); }; return b; }
 
@@ -592,15 +648,34 @@ function fxp(txt, el) {
 function done(t, b, r) {
   if (t.xp) fxp('+' + t.xp + ' XP', r);
   busy[t.id] = 'done'; b.classList.add('on'); b.textContent = '✓';
-  setTimeout(() => r.style.opacity = 0, 250);
+  const snap = JSON.stringify(S), w = r.parentNode;
+  let local = false, answered = false;
+  // карточка схлопывается сразу, не дожидаясь сервера
+  setTimeout(() => {
+    if (answered || !w) return;
+    w.style.overflow = 'hidden'; w.style.maxHeight = w.offsetHeight + 'px';
+    w.style.transition = 'opacity .25s ease, max-height .3s ease, margin .3s ease';
+    requestAnimationFrame(() => { w.style.opacity = 0; w.style.maxHeight = '0px'; w.style.marginBottom = '0px'; });
+  }, 220);
+  setTimeout(() => {
+    if (answered) return;
+    local = true; openId = null;
+    if (t.rep) t.locked = true; else S.tasks = S.tasks.filter(x => x.id !== t.id && !(x.parent === t.id && !x.pending));
+    if (t.parent) { const pp = S.tasks.find(x => x.id === t.parent); if (pp) pp.stepsDone = (pp.stepsDone || 0) + 1; }
+    if (t.xp) {
+      S.xp = (Number(S.xp) || 0) + t.xp;
+      if (S.week) { S.week.tasks = (Number(S.week.tasks) || 0) + t.xp; if (S.week.days && S.week.today >= 0) S.week.days[S.week.today] += t.xp; }
+    }
+    render(); if (!t.legend) toast((t.xp ? '+' + t.xp + ' XP · ' : '') + 'сохраняю…', '★');
+  }, 600);
   call('apiDone', [t.id], res => {
-    delete busy[t.id]; openId = null;
+    answered = true; delete busy[t.id]; openId = null;
     const go = () => {
       if (res.rankUp) { seg10(1); setTimeout(() => { S = res.state; levelUp(res.rankUp); }, 850); }
       else { S = res.state; render(); if (!t.legend) toast(res.msg || 'Готово', t.xp ? '★' : '⏳', () => call('apiUndo', [t.id], r2 => { S = r2.state; render(); toast('Отменено', '↩️'); })); }
     };
     if (t.legend && t.xp) legendFx(t.name, go); else go();
-  });
+  }, () => { answered = true; delete busy[t.id]; S = JSON.parse(snap); });
 }
 
 function legendFx(name, then) {
@@ -698,6 +773,7 @@ $('lg').onclick = () => { legOn = !legOn; $('lg').classList.toggle('on', legOn);
 $('aclr').onclick = () => { $('adate').value = ''; $('atime').value = ''; $('aerr').style.display = 'none'; };
 ['adate', 'atime'].forEach(i => $(i).oninput = () => $('aerr').style.display = 'none');
 seg('tf', v => { tfilt = v; openId = null; if (S) list(); });
+$('tstar').onclick = () => { starOn = !starOn; $('tstar').classList.toggle('on', starOn); $('tstar').textContent = starOn ? '★' : '☆'; openId = null; if (S) list(); };
 $('rk').onclick = () => { open ^= 1; $('bd').style.maxHeight = open ? '360px' : '0'; $('chev').style.transform = open ? 'rotate(180deg)' : 'none'; };
 $('t1').onclick = () => { m1 ^= 1; render(); };
 $('t2').onclick = () => { m2 ^= 1; render(); };
