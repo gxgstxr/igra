@@ -208,8 +208,8 @@ input,textarea{background:#F3F5F1}
 #app:not(.tm) #teamv{display:none}
 #app.tm~.fab,body:has(#app.tm) .fab{display:none!important}
 .prs button{font-size:13px}
-.tnav{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px;scrollbar-width:none}
-.tnav button{flex:none;border:none;background:#fff;color:#14211B;border-radius:99px;padding:8px 14px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.tnav{display:flex;gap:5px;overflow-x:auto;margin-bottom:10px;scrollbar-width:none}
+.tnav button{flex:none;border:none;background:#fff;color:#14211B;border-radius:99px;padding:8px 11px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .tnav button.on{background:#0F3B2C;color:#fff}
 .tnav button b{background:#D6453D;color:#fff;border-radius:99px;padding:0 6px;font-size:12px;margin-left:2px}
 #trf{margin-left:auto;width:38px;padding:8px 0!important;color:#0F3B2C!important;background:#fff!important}
@@ -458,7 +458,7 @@ function dRu(s) { const d = new Date(s + 'T12:00:00'); return d.toLocaleDateStri
 function teamRender() {
   const box = $('teamv');
   if (!T) { box.innerHTML = '<div class="g tmsg"><span class="spin">◌</span> Загружаю задачи команды…</div>'; return; }
-  if (!T.people.length) { box.innerHTML = '<div class="g tmsg">Нет сотрудников с Todoist. Впиши ID или email в EMPLOYEES в начале Code.gs.</div>'; return; }
+  if (!T.people.length) { box.innerHTML = '<div class="g tmsg">Нет вкладок. Впиши проекты в TEAM_TABS в начале Code.gs.</div>'; return; }
   teamI = Math.min(teamI, T.people.length - 1);
   const today = T.today, wk = plusDays(today, 7);
   const row = (x, closed) => '<div class="trow' + (x.late ? ' late' : '') + '">' +
@@ -674,7 +674,7 @@ function list() {
           call('apiSetWho', n === 'Я' ? [t.id, n] : [t.id, n, pr], res => { applyState(res.state);
             if (n === 'Я') toast('Теперь задача твоя', '👤');
             else if (isTeam(n)) toast('Передано: ' + n + ' — задача в Todoist', '📋');
-            else toast('Передано: ' + n, '👤', () => share(t), '📤 Переслать'); }); };
+            else toast('Передано: ' + n, '👤'); }); };
         sg.append(b);
       });
       act.append(sg, pw);
@@ -688,7 +688,6 @@ function list() {
       if (!t.pending) bar.append(btn('✏️ Изменить', '#1C1C1E', () => { editOpen = t.id; list(); }));
       if (!t.pending) bar.append(btn('📅 ' + (t.date ? 'Дата' : 'Добавить дату'), '#1C1C1E', () => { dateOpen = t.id; list(); }));
       if (!t.pending) bar.append(btn('👤 ' + (t.who === 'Я' ? 'Делегировать' : 'Исполнитель'), '#1C1C1E', () => { whoOpen = t.id; list(); }));
-      if (t.who !== 'Я') bar.append(btn('📤 Переслать: ' + t.who, '#1C1C1E', () => share(t)));
       if (!t.parent && !t.rep && !t.pending) bar.append(btn('🪜 ＋ Шаг', '#1C1C1E', () => { stepOpen = t.id; list(); }));
       bar.append(btn(t.star ? '★ Убрать из избранного' : '☆ В избранное', '#9B7420', () => { t.star = !t.star; list(); call('apiStar', [t.id, t.star], res => { applyState(res.state); }); }));
       bar.append(btn(delAsk === t.id ? 'Точно удалить?' : '🗑 Удалить', '#FF3B30', () => {
@@ -874,11 +873,6 @@ function legendFx(name, then) {
   $('lok').onclick = () => { $('lov').classList.remove('on'); setTimeout(then, 350); };
 }
 
-function share(t) {
-  const txt = 'Задача: ' + t.name;
-  location.href = 'https://t.me/share/url?url=' + encodeURIComponent(txt);
-}
-
 function toast(m, ic, undo, label) {
   $('tt').textContent = m; $('ti').textContent = ic || '★';
   const u = $('tu'); u.textContent = label || 'Отменить'; u.style.display = undo ? '' : 'none'; u.onclick = undo ? () => { u.style.display = 'none'; undo(); } : null;
@@ -952,7 +946,7 @@ $('add').onclick = () => {
     const t = S.tasks.find(x => x.name === o.name && x.xp);
     const m = res.msg || (t ? 'Оценено: +' + t.xp + ' XP' : 'Задача добавлена');
     if (isTeam(o.who)) toast(m + ' · ушла в Todoist: ' + o.who, '📋');
-    else if (o.who !== 'Я') toast(m, '👤', () => share({ name: o.name }), '📤 Переслать');
+    else if (o.who !== 'Я') toast(m, '👤');
     else toast(m, res.msg ? '⏳' : '⚖️'); },
     e => { delete busy[tmp]; S.tasks = S.tasks.filter(x => x.id !== tmp); toast(isNet(e) ? 'Нет связи: задача «' + o.name.slice(0, 30) + '» не сохранилась — добавь ещё раз' : ((e && e.message) || 'Задача не сохранилась'), '⚠️'); return true; });
 };
