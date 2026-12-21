@@ -87,7 +87,7 @@ input,textarea{background:#F4F2EE}
 .tw.legw{background:#FFF8E6;box-shadow:inset 0 0 0 1.5px #E0A92A}
 .tw .r{border-top:none}
 .mt{display:flex;gap:5px;flex-wrap:wrap;margin-top:5px}
-.mc{font-size:11px;font-weight:500;padding:2px 8px;border-radius:99px;background:#F1EEE7;color:#6E6A60;white-space:nowrap}
+.mc{font-size:11px;font-weight:500;padding:2px 8px;border-radius:99px;background:#F1EEE7;color:#6E6A60;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 .mc.late{background:#FFE5E3;color:#D70015}.mc.today{background:#FFF0DB;color:#B25E00}.mc.leg{background:#FCEFC9;color:#9A6B00}
 .pill{background:#FCEFC9;color:#9A6B00}
 .det{background:#FAF8F3}
@@ -554,8 +554,7 @@ function dName(s) { const td = today(); return s === td ? 'сегодня' : s =
 function dLabel(t) {
   if (!t.date) return '';
   const txt = t.dtype === 'Встреча' ? '🕒 ' + dName(t.date) + ', ' + t.time : '📅 срок ' + dName(t.date);
-  const late = !t.pending && !t.locked && (t.date < today() || (t.date === today() && t.dtype === 'Встреча' && t.time < pad(new Date().getHours()) + ':' + pad(new Date().getMinutes())));
-  return late ? '<span style="color:#FF3B30">' + txt + ' · просрочено</span>' : (t.date === today() ? '<span style="color:#FF9500">' + txt + '</span>' : txt);
+  return isLate(t) ? '<span style="color:#FF3B30">' + txt + ' · просрочено</span>' : (t.date === today() ? '<span style="color:#FF9500">' + txt + '</span>' : txt);
 }
 function dateMatch(t) {
   const td = today();
@@ -593,11 +592,21 @@ function dateEditor(t) {
     call('apiSetDate', [t.id, o], res => { applyState(res.state); toast(o.date ? 'Дата сохранена' : 'Дата убрана', '📅'); }); };
   return box;
 }
-// Порядок: активные → по дате (без даты внизу) → внутри одной даты по убыванию XP → по времени
+// Шаги с датой определяют, когда задача «держится»: ближайший невыполненный шаг раньше срока — задача стоит на его дате
+function openSteps(t) { return S.tasks.filter(x => x.parent === t.id && !x.pending && !x.locked); }
+function nextStep(t) {
+  let best = null;
+  openSteps(t).forEach(x => { if (x.date && (!best || x.date + (x.time || '') < best.date + (best.time || ''))) best = x; });
+  return best;
+}
+function effDate(t) { if (t.parent) return t.date || ''; const n = nextStep(t); return n && (!t.date || n.date < t.date) ? n.date : (t.date || ''); }
+function isLate(t) { return !t.pending && !t.locked && !!t.date && (t.date < today() || (t.date === today() && t.dtype === 'Встреча' && t.time < pad(new Date().getHours()) + ':' + pad(new Date().getMinutes()))); }
+const short = (x, n) => x.length > n ? x.slice(0, n - 1) + '…' : x;
+// Порядок: активные → по ближайшей дате (без даты внизу) → внутри одной даты по убыванию XP → по времени
 function byOrder(a, b) {
   const g = x => (x.locked || x.pending ? 1 : 0);
   if (g(a) !== g(b)) return g(a) - g(b);
-  const da = a.date || '9999', db = b.date || '9999';
+  const da = effDate(a) || '9999', db = effDate(b) || '9999';
   if (da !== db) return da < db ? -1 : 1;
   if ((b.xp || 0) !== (a.xp || 0)) return (b.xp || 0) - (a.xp || 0);
   return (a.time || '99:99') < (b.time || '99:99') ? -1 : 1;
@@ -627,6 +636,15 @@ function list() {
     const n = document.createElement('div'); n.textContent = (t.star ? '★ ' : '') + (t.legend ? '👑 ' : '') + t.name; if (t.legend) n.style.fontWeight = '600'; s.append(n);
     const m = [];
     if (t.date) m.push(dLabel(t));
+    if (!t.parent && !t.pending && !t.locked) {
+      const ns = nextStep(t);
+      if (ns && (!t.date || ns.date < t.date || isLate(ns))) {
+        const tx = '▸ шаг ' + dName(ns.date) + ': ' + esc(short(ns.name, 26));
+        m.push(isLate(ns) ? '▸ шаг просрочен (' + dName(ns.date) + '): ' + esc(short(ns.name, 22)) : ns.date === today() ? '<span style="color:#FF9500">' + tx + '</span>' : tx);
+      }
+      if (t.date && openSteps(t).some(x => x.date && x.date > t.date)) m.push('⚠️ шаг позже срока задачи');
+    }
+    if (t.parent && t.date && !t.pending) { const pt = S.tasks.find(x => x.id === t.parent); if (pt && pt.date && t.date > pt.date) m.push('⚠️ позже срока задачи'); }
     m.push((t.goal === 'Бизнес' ? '🏢 ' : '⚖️ ') + t.goal);
     if (t.who !== 'Я') m.push('👤 ' + esc(t.who));
     if (t.who !== 'Я' && t.prio && t.prio < 4) m.push('<span style="color:' + PRIO[t.prio][1] + '">⚑ ' + PRIO[t.prio][0] + '</span>');
@@ -634,10 +652,11 @@ function list() {
     if (t.rep) m.push('🔁 ' + t.rep.toLowerCase());
     if (t.locked && !t.pending) m.push('вернётся ' + t.back);
     if (t.pending) m.push('выполнено, ждёт оценки');
-    const md = document.createElement('div'); md.className = 'mt'; md.innerHTML = m.map(x => '<span class="mc' + (/просрочено/.test(x) ? ' late' : /FF9500/.test(x) ? ' today' : '') + '">' + x.replace(/<span style="color:#[0-9A-F]+">|<\/span>/g, '') + '</span>').join(''); s.append(md);
+    const md = document.createElement('div'); md.className = 'mt'; md.innerHTML = m.map(x => '<span class="mc' + (/просроч/.test(x) ? ' late' : /FF9500/.test(x) ? ' today' : '') + '">' + x.replace(/<span style="color:#[0-9A-F]+">|<\/span>/g, '') + '</span>').join(''); s.append(md);
     if (!t.parent && (t.stepsTotal || expanded[t.id])) { const sb = document.createElement('button'); sb.className = 'stp'; sb.textContent = '🪜 ' + (t.stepsDone || 0) + ' / ' + (t.stepsTotal || 0) + ' шагов ' + (expanded[t.id] ? '▴' : '▾'); sb.onclick = e => { e.stopPropagation(); expanded[t.id] = !expanded[t.id]; list(); }; s.append(sb); }
     const p = document.createElement('span'); p.className = 'pill';
-    if (busy[t.id] === 'eval' || (!t.xp && !t.pending)) { p.style.cssText = 'background:#F2F2F7;color:#6E6E73'; p.innerHTML = '<span class="spin">◌</span> ' + (t.legendAsk ? 'проверка ⭐' : 'оценка'); }
+    if (t.free) { p.style.cssText = 'background:#F2F2F7;color:#6E6E73'; p.textContent = '0 XP'; p.title = 'шаг добавил сотрудник'; }
+    else if (busy[t.id] === 'eval' || (!t.xp && !t.pending)) { p.style.cssText = 'background:#F2F2F7;color:#6E6E73'; p.innerHTML = '<span class="spin">◌</span> ' + (t.legendAsk ? 'проверка ⭐' : 'оценка'); }
     else if (!t.xp) { p.style.cssText = 'background:#F2F2F7;color:#6E6E73'; p.textContent = 'на оценке'; }
     else if (t.legend) { p.style.cssText = 'background:#0F3B2C;color:#F3D27A;font-weight:800'; p.textContent = '👑 +' + t.xp; }
     else { p.style.cssText = 'background:#E6F3EC;color:#185C44;font-weight:800'; p.textContent = '+' + t.xp; }
@@ -647,8 +666,8 @@ function list() {
 
     const det = document.createElement('div'); det.className = 'det';
     const inner = document.createElement('div'); inner.style.cssText = 'padding:10px 14px 14px 52px;font-size:14px';
-    if (t.xp) {
-      inner.innerHTML = '<div style="font-weight:600">⚖️ сложность ' + t.s + ' × влияние ' + t.i + ' → ' + t.xp + ' XP</div><div class="cap" style="margin:2px 0 10px">' + esc(t.why) + '</div>';
+    if (t.free || t.xp) {
+      inner.innerHTML = (t.free ? '<div style="font-weight:600">Шаг от сотрудника · без XP</div>' : '<div style="font-weight:600">⚖️ сложность ' + t.s + ' × влияние ' + t.i + ' → ' + t.xp + ' XP</div>') + '<div class="cap" style="margin:2px 0 10px">' + esc(t.why) + '</div>';
     } else inner.innerHTML = '<div class="cap" style="margin-bottom:10px">Арбитр ещё оценивает. Выполнять уже можно.</div>';
     if (t.details) inner.insertAdjacentHTML('afterbegin', '<div style="font-size:14px;color:#3A3A3C;margin-bottom:8px;white-space:pre-wrap">📝 ' + esc(t.details) + '</div>');
     const act = document.createElement('div');
@@ -854,7 +873,7 @@ function done(t, b, r) {
   outbox.push(o); saveOut();
   b.classList.add('on'); b.textContent = '✓';
   if (t.xp) fxp('+' + t.xp + ' XP', r);
-  const goes = !!t.xp && !t.rep, w = r.parentNode;            // исчезает только обычная оценённая задача
+  const goes = (!!t.xp || !!t.free) && !t.rep, w = r.parentNode;            // исчезает только обычная оценённая задача
   if (openId === t.id) openId = null;
   if (goes && w) {
     w.style.overflow = 'hidden'; w.style.maxHeight = w.offsetHeight + 'px'; w.style.pointerEvents = 'none';
@@ -863,7 +882,7 @@ function done(t, b, r) {
   }
   applyOne(S, o);                                             // цифры и список меняются сразу, без ожидания сервера
   if (goes) { render0(); setTimeout(() => { if (S) list(); }, 210); } else render();
-  toast((t.xp ? '+' + t.xp + ' XP · ' : 'Выполнено · ') + t.name.slice(0, 36), t.xp ? '★' : '⏳', () => undoDone(t.id));
+  toast((t.xp ? '+' + t.xp + ' XP · ' : t.free ? 'Шаг отмечен · ' : 'Выполнено · ') + t.name.slice(0, 36), t.xp ? '★' : t.free ? '✓' : '⏳', () => undoDone(t.id));
   flush();
 }
 
